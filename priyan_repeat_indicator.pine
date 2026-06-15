@@ -1,93 +1,124 @@
 //@version=5
 indicator("Priyan Repeat - Pattern Matcher", overlay=true, max_lines_count=500, max_labels_count=500)
 
-// User Inputs
-sensitivity = input.float(85, minval=0, maxval=100, title="Pattern Matching Sensitivity (%)")
-lookback_bars = input.int(500, minval=50, maxval=5000, title="Lookback Period (bars)")
-show_matched_zones = input.bool(true, title="Show Matched Zones")
-highlight_color_match = input.color(color.new(color.aqua, 80), title="Match Highlight Color")
-show_reference_zone = input.bool(true, title="Show Reference Zone")
+// ===== USER INPUTS FOR MANUAL DRAWING =====
 
-// Variables to store user drawn zone info
-var float zone_high = na
-var float zone_low = na
-var int zone_start_bar = na
-var bool zone_captured = false
+// Zone Selection
+zone_type = input.string("Supply", title="Zone Type", options=["Supply", "Demand"])
+enable_drawing = input.bool(true, title="Enable Manual Zone Drawing")
 
-// Get the highest and lowest points on current bar for manual zone detection
-// This will capture drawn rectangles/lines from user
-current_high = high
-current_low = low
+// Manual Zone Input
+zone_high_input = input.float(0, title="Zone High Price", minval=0)
+zone_low_input = input.float(0, title="Zone Low Price", minval=0)
+zone_start_bars_ago = input.int(50, title="Zone Start (bars ago)", minval=1, maxval=500)
 
-// Check if user has drawn a new zone (simplified version - detects significant moves)
-if barstate.isnew
-    // Check for significant price moves that might indicate a drawn zone
-    recent_range = highest(high, 20) - lowest(low, 20)
+// Pattern Matching Settings
+sensitivity = input.float(80, minval=50, maxval=95, title="Pattern Matching Sensitivity (%)")
+lookback_bars = input.int(300, minval=50, maxval=2000, title="Lookback Period (bars)")
+min_pattern_matches = input.int(2, minval=1, maxval=10, title="Min Matches to Show")
+
+// Visual Settings
+show_reference_zone = input.bool(true, title="Show Reference Zone (Green)")
+show_matches = input.bool(true, title="Show Matched Zones (Blue)")
+show_stats = input.bool(true, title="Show Statistics")
+
+// Colors
+color_reference = input.color(color.new(color.lime, 70), title="Reference Zone Color")
+color_match = input.color(color.new(color.blue, 70), title="Match Zone Color")
+color_strong_match = input.color(color.new(color.aqua, 60), title="Strong Match Color")
+
+// ===== ZONE VALIDATION =====
+zone_valid = zone_high_input > 0 and zone_low_input > 0 and zone_high_input > zone_low_input
+zone_high = zone_valid ? zone_high_input : na
+zone_low = zone_valid ? zone_low_input : na
+zone_range = zone_valid ? (zone_high - zone_low) : 0
+zone_midpoint = zone_valid ? ((zone_high + zone_low) / 2) : 0
+
+// ===== DRAW REFERENCE ZONE =====
+if show_reference_zone and zone_valid and enable_drawing
+    box_ref = box.new(
+         left=bar_index - zone_start_bars_ago,
+         top=zone_high,
+         right=bar_index,
+         bottom=zone_low,
+         closed=true,
+         border_color=color.new(color.lime, 0),
+         bgcolor=color_reference,
+         border_width=2)
+
+// ===== PATTERN MATCHING ALGORITHM =====
+var int match_count = 0
+var array<int> match_bars = array.new<int>()
+
+if zone_valid and show_matches
+    match_count := 0
+    match_bars := array.new<int>()
     
-    if recent_range > 0
-        // Initialize zone tracking
-        if na(zone_high)
-            zone_high := highest(high, 10)
-            zone_low := lowest(low, 10)
-            zone_start_bar := bar_index
-            zone_captured := true
-
-// Main Pattern Matching Logic
-if zone_captured and show_matched_zones
-    if not na(zone_high) and not na(zone_low)
-        zone_range = zone_high - zone_low
-        zone_height_pct = (zone_range / zone_low) * 100
-        
-        // Scan through lookback period for similar patterns
-        for i = 1 to lookback_bars
-            check_bar = bar_index - i
+    // Scan through historical bars
+    for i = zone_start_bars_ago + 1 to lookback_bars
+        if bar_index - i >= 0
+            // Get historical high and low
+            hist_high = high[i]
+            hist_low = low[i]
+            hist_range = hist_high - hist_low
             
-            if check_bar >= 0
-                // Get price action in this historical zone
-                hist_high = high[i]
-                hist_low = low[i]
-                hist_range = hist_high - hist_low
+            // Calculate similarity metrics
+            
+            // 1. Range similarity (zone height match)
+            range_similarity = 100 - math.abs((hist_range - zone_range) / zone_range * 100)
+            
+            // 2. Position similarity (mid-point proximity)
+            hist_midpoint = (hist_high + hist_low) / 2
+            position_diff_pct = math.abs((hist_midpoint - zone_midpoint) / zone_midpoint * 100)
+            position_similarity = 100 - position_diff_pct
+            
+            // 3. Structure similarity (angle/movement pattern)
+            // Check if price behavior similar: sharp move vs gradual
+            prev_hist_close = close[i+1]
+            curr_hist_close = close[i]
+            movement_pct = ((curr_hist_close - prev_hist_close) / prev_hist_close) * 100
+            
+            // Combined similarity score
+            combined_score = (range_similarity + position_similarity) / 2
+            
+            // Check if matches threshold
+            if combined_score >= sensitivity
+                match_count += 1
+                array.push(match_bars, i)
                 
-                // Calculate range difference percentage
-                hist_height_pct = (hist_range / hist_low) * 100
-                range_diff = math.abs(zone_height_pct - hist_height_pct)
+                // Determine match strength
+                is_strong_match = combined_score > (sensitivity + 10)
+                match_box_color = is_strong_match ? color_strong_match : color_match
                 
-                // Check if pattern matches (within sensitivity threshold)
-                match_threshold = 100 - sensitivity
-                
-                if range_diff <= match_threshold
-                    // Pattern matched! Highlight this zone
-                    line_color = color.new(highlight_color_match, 50)
-                    
-                    // Draw highlight box for matched zone
-                    box.new(
-                         left=check_bar - 1,
-                         top=hist_high,
-                         right=check_bar,
-                         bottom=hist_low,
-                         closed=true,
-                         border_color=line_color,
-                         bgcolor=line_color)
+                // Draw matched zone
+                box_match = box.new(
+                     left=bar_index - i - 1,
+                     top=hist_high,
+                     right=bar_index - i,
+                     bottom=hist_low,
+                     closed=true,
+                     border_color=color.new(is_strong_match ? color.cyan : color.blue, 0),
+                     bgcolor=match_box_color,
+                     border_width=is_strong_match ? 2 : 1)
 
-// Visual indicator for reference zone (user drawn)
-if show_reference_zone and zone_captured
-    if not na(zone_high) and not na(zone_low)
-        box.new(
-             left=zone_start_bar,
-             top=zone_high,
-             right=bar_index,
-             bottom=zone_low,
-             closed=true,
-             border_color=color.new(color.lime, 0),
-             bgcolor=color.new(color.lime, 90),
-             border_width=2)
+// ===== DISPLAY STATISTICS =====
+if show_stats and zone_valid
+    stats_text = "Priyan Repeat\n"
+    stats_text += "Zone: " + (zone_type == "Supply" ? "📈 SUPPLY" : "📉 DEMAND") + "\n"
+    stats_text += "High: " + str.tostring(zone_high, format.price) + "\n"
+    stats_text += "Low: " + str.tostring(zone_low, format.price) + "\n"
+    stats_text += "Range: " + str.tostring(zone_range, format.price) + "\n"
+    stats_text += "Matches Found: " + str.tostring(match_count)
+    
+    label_stats = label.new(
+         x=bar_index,
+         y=zone_high,
+         text=stats_text,
+         style=label.style_label_lower_left,
+         color=color.new(color.black, 30),
+         textcolor=color.white,
+         size=size.small)
 
-// Reset button (manual reset if needed)
-if input.bool(false, title="Reset Pattern Search")
-    zone_high := na
-    zone_low := na
-    zone_start_bar := na
-    zone_captured := false
-
-// Plot zone information
-plotchar(zone_captured ? 1 : 0, title="Zone Status", char="●", location=location.top, color=zone_captured ? color.green : color.red)
+// ===== ALERTS (Optional) =====
+if match_count >= min_pattern_matches and match_count > 0
+    alert("🔔 Pattern Match Found! Matches: " + str.tostring(match_count), alert.freq_once_per_bar)

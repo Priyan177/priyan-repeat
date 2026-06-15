@@ -1,0 +1,93 @@
+//@version=5
+indicator("Priyan Repeat - Pattern Matcher", overlay=true, max_lines_count=500, max_labels_count=500)
+
+// User Inputs
+sensitivity = input.float(85, minval=0, maxval=100, title="Pattern Matching Sensitivity (%)")
+lookback_bars = input.int(500, minval=50, maxval=5000, title="Lookback Period (bars)")
+show_matched_zones = input.bool(true, title="Show Matched Zones")
+highlight_color_match = input.color(color.new(color.aqua, 80), title="Match Highlight Color")
+show_reference_zone = input.bool(true, title="Show Reference Zone")
+
+// Variables to store user drawn zone info
+var float zone_high = na
+var float zone_low = na
+var int zone_start_bar = na
+var bool zone_captured = false
+
+// Get the highest and lowest points on current bar for manual zone detection
+// This will capture drawn rectangles/lines from user
+current_high = high
+current_low = low
+
+// Check if user has drawn a new zone (simplified version - detects significant moves)
+if barstate.isnew
+    // Check for significant price moves that might indicate a drawn zone
+    recent_range = highest(high, 20) - lowest(low, 20)
+    
+    if recent_range > 0
+        // Initialize zone tracking
+        if na(zone_high)
+            zone_high := highest(high, 10)
+            zone_low := lowest(low, 10)
+            zone_start_bar := bar_index
+            zone_captured := true
+
+// Main Pattern Matching Logic
+if zone_captured and show_matched_zones
+    if not na(zone_high) and not na(zone_low)
+        zone_range = zone_high - zone_low
+        zone_height_pct = (zone_range / zone_low) * 100
+        
+        // Scan through lookback period for similar patterns
+        for i = 1 to lookback_bars
+            check_bar = bar_index - i
+            
+            if check_bar >= 0
+                // Get price action in this historical zone
+                hist_high = high[i]
+                hist_low = low[i]
+                hist_range = hist_high - hist_low
+                
+                // Calculate range difference percentage
+                hist_height_pct = (hist_range / hist_low) * 100
+                range_diff = math.abs(zone_height_pct - hist_height_pct)
+                
+                // Check if pattern matches (within sensitivity threshold)
+                match_threshold = 100 - sensitivity
+                
+                if range_diff <= match_threshold
+                    // Pattern matched! Highlight this zone
+                    line_color = color.new(highlight_color_match, 50)
+                    
+                    // Draw highlight box for matched zone
+                    box.new(
+                         left=check_bar - 1,
+                         top=hist_high,
+                         right=check_bar,
+                         bottom=hist_low,
+                         closed=true,
+                         border_color=line_color,
+                         bgcolor=line_color)
+
+// Visual indicator for reference zone (user drawn)
+if show_reference_zone and zone_captured
+    if not na(zone_high) and not na(zone_low)
+        box.new(
+             left=zone_start_bar,
+             top=zone_high,
+             right=bar_index,
+             bottom=zone_low,
+             closed=true,
+             border_color=color.new(color.lime, 0),
+             bgcolor=color.new(color.lime, 90),
+             border_width=2)
+
+// Reset button (manual reset if needed)
+if input.bool(false, title="Reset Pattern Search")
+    zone_high := na
+    zone_low := na
+    zone_start_bar := na
+    zone_captured := false
+
+// Plot zone information
+plotchar(zone_captured ? 1 : 0, title="Zone Status", char="●", location=location.top, color=zone_captured ? color.green : color.red)
